@@ -1,0 +1,78 @@
+services:
+  database:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ingestion
+      POSTGRES_USER: ingestion
+      POSTGRES_PASSWORD: ingestion
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ingestion -d ingestion"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  message_queue:
+    image: rabbitmq:3.13-management-alpine
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+
+  producer_api:
+    build:
+      context: .
+      dockerfile: Dockerfile.producer
+    env_file:
+      - .env
+    environment:
+      PRODUCER_PORT: 8000
+      DATABASE_URL: postgresql+psycopg://ingestion:ingestion@database:5432/ingestion
+      RABBITMQ_HOST: message_queue
+    ports:
+      - "8000:8000"
+    depends_on:
+      message_queue:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health').read()\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  consumer_service:
+    build:
+      context: .
+      dockerfile: Dockerfile.consumer
+    env_file:
+      - .env
+    environment:
+      CONSUMER_PORT: 8001
+      DATABASE_URL: postgresql+psycopg://ingestion:ingestion@database:5432/ingestion
+      RABBITMQ_HOST: message_queue
+      CONSUMER_AUTO_START: "true"
+    ports:
+      - "8001:8001"
+    depends_on:
+      message_queue:
+        condition: service_healthy
+      database:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health').read()\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres_data:
+  rabbitmq_data:
